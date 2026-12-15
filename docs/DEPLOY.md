@@ -157,3 +157,18 @@ The target wraps `git archive` and prints the resulting SHA256 checksum,
 rather than maintaining a custom tar allowlist or reading live secrets.
 The resulting artifact contains only Git-tracked source files and must be
 inspected prior to publication.
+
+### Modern OIDC browser approval (paired deployment)
+
+Install the matching SuiteCRM OIDC extension with the Symfony approval
+route enabled. Configure `MCP_OIDC_APPROVAL_PUBLIC_KEY` with the base64
+Ed25519 public key derived from its dedicated signing seed. Only the public
+key belongs on the MCP server; keep the private seed in the CRM extension.
+Redeploy both components together and verify that browser approval uses
+`/oidc/mcp-approval`, including a fresh OIDC login, same-user proof, rejected
+cross-user proof, expired/replayed proof and CSRF rejection. Do not disable
+the existing ACL, workflow or manager-signature gates. Keep the MCP issuer
+and existing token vault unchanged. Without the public key, browser
+approval fails closed. Initial connector linking and V8 data operations
+are unchanged; `SUITECRM_BASE_URL` continues to target the native API until
+the modern data API migration is qualified.

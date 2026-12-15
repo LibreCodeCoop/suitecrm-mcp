@@ -24,14 +24,19 @@ notification, hooks and cascades. Writes are **disabled by default** and the
 execution tools are unavailable unless both independent backend gates are
 explicitly enabled after reviewing workflow side effects.
 
-To approve a proposal, the user opens the exact `browser_approval_url` in a
-browser. The approval form uses a new authorization-code login against SuiteCRM
-with the deployment's registered OAuth client. The CRM user UUID must equal
-the proposal's authenticated MCP subject. The browser shows exact values,
-requires a CSRF-protected POST and consumes a short-lived one-time cookie.
-Only then can the MCP execute that approved proposal. Neither the agent nor the
-MCP token alone can authorize a browser approval. The existing independent
-manager-signature path remains compatible with prior installations.
+To approve a proposal, the user opens the exact browser approval URL.
+The browser authenticates through the SuiteCRM OIDC extension's Symfony
+route (no legacy browser authorization). The extension signs a short-lived
+Ed25519 identity proof bound to the precise callback and one-time state;
+the MCP validates the signature with the pinned public key, the issuer,
+audience, purpose, time and actor UUID. The one-time state is also bound to
+an independent HttpOnly browser cookie. The proof is not an API access token.
+The review still requires explicit CSRF-protected human approval. The
+existing personal API token, ACL and write gates remain authoritative.
+There is no fallback to the legacy browser approval flow if the signer
+is not configured. Initial MCP account linking and data API still use the
+upstream SuiteCRM V8 OAuth/API; replacing them is a separate migration.
+The independent manager-signature approval path remains supported.
 
 All writes use a single-record proposal, a two-hour lifetime, one-time atomic
 claim, actor binding and a final `date_modified` check for updates and deletes.

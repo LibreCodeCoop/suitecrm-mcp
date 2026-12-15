@@ -25,7 +25,7 @@ try {
     $server = new LocalAuthorizationServer($config, $client, $redirect);
     $http = new SuiteCrmHttp($config);
     $gateway = new SuiteCrmRepository($http, new TokenVault($config));
-    $approvals = new BrowserApproval($config, new ApprovalGate($config, $gateway), $http);
+    $approvals = new BrowserApproval($config, new ApprovalGate($config, $gateway));
     $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
     $issuerPath = parse_url($config->oauthIssuer, PHP_URL_PATH);
     $issuerHost = parse_url($config->oauthIssuer, PHP_URL_HOST);
@@ -41,7 +41,16 @@ try {
         if (!is_string($id)) {
             throw new RuntimeException('Missing proposal ID');
         }
-        header('Location: '.$approvals->begin($id), true, 303);
+        $binding = $_COOKIE['suitecrm_mcp_approval_login'] ?? null;
+        if (!BrowserApproval::validBinding($binding)) {
+            $binding = BrowserApproval::browserBinding();
+        }
+        $destination = $approvals->begin($id, $binding);
+        setcookie('suitecrm_mcp_approval_login', $binding, [
+            'expires' => time() + 300, 'path' => $issuerPath,
+            'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
+        ]);
+        header('Location: '.$destination, true, 303);
         exit;
     }
     if ($path === $issuerPath.'/approve' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
@@ -81,7 +90,12 @@ try {
             throw new RuntimeException('Invalid CRM OAuth callback');
         }
         if ($approvals->hasState($state)) {
-            $review = $approvals->complete($state, $code);
+            $browserApprovalCallback = true;
+            $binding = $_COOKIE['suitecrm_mcp_approval_login'] ?? null;
+            if (!is_string($binding)) {
+                throw new RuntimeException('Approval must resume in its original browser');
+            }
+            $review = $approvals->complete($state, $code, $binding);
             // A no-referrer policy on the review document causes browsers to
             // send Origin: null for its HTML form POST. Send only the origin,
             // never the OAuth callback path, code or state in Referer.
@@ -129,7 +143,7 @@ try {
     // Human browser approvals must not return a cryptic OAuth JSON error.
     // Only emit fixed, non-sensitive reason codes: never tokens, cookies,
     // authorization codes, CSRF values, subjects, or exception messages.
-    if (isset($issuerPath, $path) && $path === $issuerPath.'/approve') {
+    if (isset($issuerPath, $path) && ($path === $issuerPath.'/approve' || ($browserApprovalCallback ?? false))) {
         $reason = $error instanceof BrowserApprovalFormError ? $error->reason : 'approval_session_rejected';
         error_log('Browser approval rejected: '.$reason.' ('.get_class($error).')');
         http_response_code(400);
