@@ -51,7 +51,7 @@ final class OidcBrowserProof
                 throw new RuntimeException('Invalid browser proof');
             }
 
-            return Policy::recordId($claims->sub);
+            return Policy::userId($claims->sub);
         } catch (\Throwable) {
             // Never include signed identity material or callback parameters.
             throw new RuntimeException('Invalid or expired OIDC browser approval proof');

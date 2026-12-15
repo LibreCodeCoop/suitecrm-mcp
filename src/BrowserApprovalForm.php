@@ -14,6 +14,15 @@ final class BrowserApprovalForm
      */
     public const REVIEW_REFERRER_POLICY = 'origin';
 
+    /** Transaction-specific cookie names prevent parallel tabs from replacing each other's binding. */
+    public static function cookieName(string $phase, mixed $nonce): string
+    {
+        if (!in_array($phase, ['login', 'review'], true) || !BrowserApproval::validBinding($nonce)) {
+            throw new BrowserApprovalFormError('invalid_browser_transaction');
+        }
+        return 'suitecrm_mcp_approval_'.$phase.'_'.hash('sha256', $nonce);
+    }
+
     /**
      * A model cannot satisfy this form: it requires a fresh HttpOnly cookie,
      * the corresponding CSRF secret in the HTML, and a same-origin browser POST.

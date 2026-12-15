@@ -56,12 +56,12 @@ final class BrowserApprovalTest extends TestCase
         @rmdir($this->dir);
     }
 
-    private function setupReview(): array
+    private function setupReview(string $subject = self::SUBJECT): array
     {
         $gate = new ApprovalGate($this->config, $this->gateway);
         $browser = new BrowserApproval($this->config, $gate);
         $plan = $gate->prepare(
-            self::SUBJECT,
+            $subject,
             'create',
             'Accounts',
             null,
@@ -178,5 +178,24 @@ final class BrowserApprovalTest extends TestCase
         $browser->complete($state, $this->proof($state), $this->binding);
         $this->expectException(RuntimeException::class);
         $browser->complete($state, $this->proof($state), $this->binding);
+    }
+    public function testNativePersonalIdentityAndParallelReviewCookies(): void
+    {
+        [$gate, $browser, $first, $firstState] = $this->setupReview('1');
+        [, , $second, $secondState] = $this->setupReview('1');
+        $review1 = $browser->complete($firstState, $this->proof($firstState, ['sub' => '1']), $this->binding);
+        $review2 = $browser->complete($secondState, $this->proof($secondState, ['sub' => '1']), $this->binding);
+        self::assertNotSame(
+            \SuiteCrmMcp\BrowserApprovalForm::cookieName('login', $firstState),
+            \SuiteCrmMcp\BrowserApprovalForm::cookieName('login', $secondState)
+        );
+        self::assertNotSame(
+            \SuiteCrmMcp\BrowserApprovalForm::cookieName('review', $review1['csrf']),
+            \SuiteCrmMcp\BrowserApprovalForm::cookieName('review', $review2['csrf'])
+        );
+        self::assertSame($second, $browser->approve($review2['ticket'], $review2['csrf']));
+        self::assertSame($first, $browser->approve($review1['ticket'], $review1['csrf']));
+        self::assertSame('approved', $gate->status('1', $first)['status']);
+        self::assertSame('approved', $gate->status('1', $second)['status']);
     }
 }
