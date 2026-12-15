@@ -119,6 +119,6 @@ final class SuiteCrmHttp implements ApiClient
         if (!is_string($id)) {
             throw new RuntimeException('SuiteCRM user ID unavailable');
         }
-        return Policy::recordId($id);
+        return Policy::userId($id);
     }
 }

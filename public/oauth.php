@@ -41,12 +41,11 @@ try {
         if (!is_string($id)) {
             throw new RuntimeException('Missing proposal ID');
         }
-        $binding = $_COOKIE['suitecrm_mcp_approval_login'] ?? null;
-        if (!BrowserApproval::validBinding($binding)) {
-            $binding = BrowserApproval::browserBinding();
-        }
+        $binding = BrowserApproval::browserBinding();
         $destination = $approvals->begin($id, $binding);
-        setcookie('suitecrm_mcp_approval_login', $binding, [
+        parse_str((string) parse_url($destination, PHP_URL_QUERY), $approvalQuery);
+        $loginCookie = BrowserApprovalForm::cookieName('login', $approvalQuery['state'] ?? null);
+        setcookie($loginCookie, $binding, [
             'expires' => time() + 300, 'path' => $issuerPath,
             'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
         ]);
@@ -55,15 +54,16 @@ try {
     }
     if ($path === $issuerPath.'/approve' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $expectedOrigin = parse_url($config->oauthIssuer, PHP_URL_SCHEME).'://'.parse_url($config->oauthIssuer, PHP_URL_HOST);
+        $reviewCookie = BrowserApprovalForm::cookieName('review', $_POST['csrf'] ?? null);
         [$ticket, $csrf] = BrowserApprovalForm::validate(
             $expectedOrigin,
             isset($_SERVER['HTTP_ORIGIN']) ? (string) $_SERVER['HTTP_ORIGIN'] : null,
             isset($_SERVER['HTTP_SEC_FETCH_SITE']) ? (string) $_SERVER['HTTP_SEC_FETCH_SITE'] : null,
-            $_COOKIE['suitecrm_mcp_approval'] ?? null,
+            $_COOKIE[$reviewCookie] ?? null,
             $_POST['csrf'] ?? null
         );
         $id = $approvals->approve($ticket, $csrf);
-        setcookie('suitecrm_mcp_approval', '', [
+        setcookie($reviewCookie, '', [
             'expires' => time() - 3600, 'path' => $issuerPath,
             'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
         ]);
@@ -91,16 +91,22 @@ try {
         }
         if ($approvals->hasState($state)) {
             $browserApprovalCallback = true;
-            $binding = $_COOKIE['suitecrm_mcp_approval_login'] ?? null;
+            $loginCookie = BrowserApprovalForm::cookieName('login', $state);
+            $binding = $_COOKIE[$loginCookie] ?? null;
             if (!is_string($binding)) {
                 throw new RuntimeException('Approval must resume in its original browser');
             }
             $review = $approvals->complete($state, $code, $binding);
+            setcookie($loginCookie, '', [
+                'expires' => time() - 3600, 'path' => $issuerPath,
+                'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
+            ]);
             // A no-referrer policy on the review document causes browsers to
             // send Origin: null for its HTML form POST. Send only the origin,
             // never the OAuth callback path, code or state in Referer.
             header('Referrer-Policy: '.BrowserApprovalForm::REVIEW_REFERRER_POLICY);
-            setcookie('suitecrm_mcp_approval', $review['ticket'], [
+            $reviewCookie = BrowserApprovalForm::cookieName('review', $review['csrf']);
+            setcookie($reviewCookie, $review['ticket'], [
                 'expires' => time() + 300, 'path' => $issuerPath,
                 'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
             ]);

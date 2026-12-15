@@ -56,7 +56,7 @@ final class TokenVault
     private function saveUnlocked(string $subject, string $crmUserId, string $accessToken, string $refreshToken, int $expiry): void
     {
         self::subject($subject);
-        Policy::recordId($crmUserId);
+        $crmUserId = Policy::userId($crmUserId);
         if ($this->isBlocked($subject)) {
             throw new RuntimeException('MCP identity disabled by administrator');
         }
@@ -68,7 +68,7 @@ final class TokenVault
             VALUES (?,?,?,?) ON CONFLICT(subject) DO UPDATE SET
             crm_user_id=excluded.crm_user_id, encrypted_credentials=excluded.encrypted_credentials,
             updated_at=excluded.updated_at');
-        $q->execute([$subject, strtolower($crmUserId), $encrypted, time()]);
+        $q->execute([$subject, $crmUserId, $encrypted, time()]);
     }
 
     /** Serialize the upstream refresh grant, which may invalidate previous refresh tokens. */

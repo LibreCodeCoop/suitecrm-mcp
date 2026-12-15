@@ -133,6 +133,18 @@ final class Policy
         return strtolower($recordId);
     }
 
+    public static function userId(string $id): string
+    {
+        if (!preg_match('/^[A-Za-z0-9-]{1,36}$/D', $id)) {
+            throw new InvalidArgumentException('Invalid native SuiteCRM user ID');
+        }
+        try {
+            return self::recordId($id);
+        } catch (InvalidArgumentException) {
+            return $id;
+        }
+    }
+
     public static function project(array $attributes, array $fields): array
     {
         return array_intersect_key($attributes, array_fill_keys($fields, true));
