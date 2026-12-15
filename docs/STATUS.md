@@ -33,9 +33,9 @@ on PHP 8.5.12 and reevaluate upstream releases after PHP 8.6 GA.
 ## Browser-approved SuiteCRM writes
 
 The server supports individually prepared create/update/delete proposals for
-allowed business modules, exact-name search, and an OAuth-backed human approval
-page. The browser authenticates separately to SuiteCRM, verifies the same user
-identity, shows before/after changes and requires a CSRF-protected POST. The
+allowed business modules, exact-name search, and a human approval page backed by the matching Symfony OIDC extension. The
+browser authenticates through the CRM firewall, verifies a short-lived signed
+identity proof, shows before/after changes and requires a CSRF-protected POST. The
 MCP executor accepts only a consumed, browser-approved proposal and the normal
 SuiteCRM user ACL. The older independent manager signature path is retained.
 For MCP clients with a cached tool catalog that lacks `crm_apply_browser_approved_change`, the

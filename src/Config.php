@@ -22,6 +22,7 @@ final readonly class Config
         public bool $allowWrites,
         public bool $workflowsReviewed,
         public array $allowedHosts,
+        public ?string $browserApprovalPublicKey = null,
     ) {
     }
 
@@ -71,6 +72,11 @@ final readonly class Config
         if ($publicKey !== null && (strlen($publicKey) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES)) {
             throw new RuntimeException('Approval public key is not an Ed25519 32-byte key');
         }
+        $browserKeyValue = getenv('MCP_OIDC_APPROVAL_PUBLIC_KEY') ?: '';
+        $browserKey = $browserKeyValue === '' ? null : base64_decode($browserKeyValue, true);
+        if ($browserKey !== null && (!is_string($browserKey) || strlen($browserKey) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES)) {
+            throw new RuntimeException('OIDC browser approval public key must be an Ed25519 32-byte key');
+        }
         return new self(
             $base,
             self::required('SUITECRM_AUTH_CLIENT_ID'),
@@ -83,6 +89,7 @@ final readonly class Config
             (getenv('MCP_ALLOW_WRITES') ?: 'false') === 'true',
             (getenv('MCP_WORKFLOWS_REVIEWED') ?: 'false') === 'true',
             array_values(array_filter(array_map('trim', explode(',', getenv('MCP_ALLOWED_HOSTS') ?: 'nginx,localhost,127.0.0.1')))),
+            $browserKey,
         );
     }
 
