@@ -94,7 +94,7 @@ try {
             $loginCookie = BrowserApprovalForm::cookieName('login', $state);
             $binding = $_COOKIE[$loginCookie] ?? null;
             if (!is_string($binding)) {
-                throw new RuntimeException('Approval must resume in its original browser');
+                throw new BrowserApprovalFormError('approval_login_cookie_missing');
             }
             $review = $approvals->complete($state, $code, $binding);
             setcookie($loginCookie, '', [
@@ -157,7 +157,15 @@ try {
         header("Content-Security-Policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'");
         echo '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>SuiteCRM: aprovação não concluída</title>';
         echo '<body><h1>Não foi possível concluir a aprovação</h1>';
-        echo '<p>Nenhuma alteração foi executada. Abra novamente a proposta no ChatGPT e faça a autenticação e a aprovação no mesmo navegador.</p>';
+        $guidance = match ($reason) {
+            'approval_account_mismatch' => 'A conta autenticada no SuiteCRM não corresponde à conta que solicitou a alteração pelo ChatGPT. Saia do SuiteCRM e do provedor de identidade, ou use uma janela privativa, e entre com a conta pessoal vinculada ao MCP.',
+            'approval_login_cookie_missing', 'approval_login_cookie_invalid' => 'O navegador não apresentou a sessão de aprovação original. Abra o link diretamente em uma única janela do navegador e permita cookies do domínio do CRM.',
+            'approval_login_state_expired_or_used', 'session_expired_or_used', 'approval_proof_invalid_or_expired' => 'A tentativa de autenticação expirou, já foi utilizada ou não pôde ser validada. Abra novamente o link original para iniciar outra tentativa.',
+            'approval_proposal_unavailable' => 'A proposta não está disponível para aprovação. Confira seu status no ChatGPT e solicite uma nova proposta apenas se necessário.',
+            'approval_disabled', 'approval_not_configured' => 'O fluxo de aprovação não está habilitado ou configurado. Solicite verificação ao administrador.',
+            default => 'Abra novamente a proposta no ChatGPT e faça a autenticação e a aprovação no mesmo navegador.',
+        };
+        echo '<p>Nenhuma alteração foi executada. '.htmlspecialchars($guidance, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
         echo '<p>Código de diagnóstico: <code>'.htmlspecialchars($reason, ENT_QUOTES, 'UTF-8').'</code></p>';
         echo '</body></html>';
         exit;

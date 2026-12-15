@@ -7,7 +7,6 @@ declare(strict_types=1);
 namespace SuiteCrmMcp;
 
 use PDO;
-use RuntimeException;
 
 /** Independent human approval through a signed Symfony browser identity proof. */
 final class BrowserApproval
@@ -41,7 +40,7 @@ final class BrowserApproval
     private function requireEnabled(): void
     {
         if (!$this->config->allowWrites || !$this->config->workflowsReviewed) {
-            throw new RuntimeException('Browser approvals are not enabled');
+            throw new BrowserApprovalFormError('approval_disabled');
         }
     }
 
@@ -60,10 +59,10 @@ final class BrowserApproval
         $this->requireEnabled();
         $proposalId = Policy::recordId($proposalId);
         if (!self::validBinding($binding)) {
-            throw new RuntimeException('Invalid approval browser binding');
+            throw new BrowserApprovalFormError('approval_login_cookie_invalid');
         }
         if (!$this->gate->isPending($proposalId)) {
-            throw new RuntimeException('Proposal is not available for approval');
+            throw new BrowserApprovalFormError('approval_proposal_unavailable');
         }
         $state = self::nonce();
         $destination = (new OidcBrowserProof($this->config))->authorizeUrl($state);
@@ -92,9 +91,12 @@ final class BrowserApproval
             $q = $this->db->prepare('SELECT proposal_id, browser_digest FROM browser_logins_v2 WHERE digest=? AND expires>?');
             $q->execute([$digest, time()]);
             $row = $q->fetch();
-            if (!is_array($row) || !self::validBinding($binding)
+            if (!is_array($row)) {
+                throw new BrowserApprovalFormError('approval_login_state_expired_or_used');
+            }
+            if (!self::validBinding($binding)
                 || !hash_equals($row['browser_digest'], hash('sha256', $binding))) {
-                throw new RuntimeException('Invalid, expired or mismatched approval browser state');
+                throw new BrowserApprovalFormError('approval_login_cookie_invalid');
             }
             $this->db->prepare('DELETE FROM browser_logins_v2 WHERE digest=?')->execute([$digest]);
             $this->db->commit();
@@ -105,9 +107,13 @@ final class BrowserApproval
             throw $e;
         }
         $subject = (new OidcBrowserProof($this->config))->subject($code, $state);
-        $proposal = $this->gate->status($subject, $row['proposal_id']);
+        try {
+            $proposal = $this->gate->status($subject, $row['proposal_id']);
+        } catch (ProposalAccessDenied) {
+            throw new BrowserApprovalFormError('approval_account_mismatch');
+        }
         if ($proposal['status'] !== 'pending') {
-            throw new RuntimeException('Proposal is no longer pending');
+            throw new BrowserApprovalFormError('approval_proposal_unavailable');
         }
         $ticket = self::nonce();
         $csrf = self::nonce();
