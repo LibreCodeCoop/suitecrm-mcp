@@ -33,6 +33,12 @@ final class OidcBrowserProof
 
     public function subject(string $code, string $state): string
     {
+        return $this->identity($code, $state)['subject'];
+    }
+
+    /** @return array{subject: string, system_admin: bool} */
+    public function identity(string $code, string $state): array
+    {
         $key = $this->requireKey();
         try {
             if (strlen($code) > 4096 || !preg_match('/^[A-Za-z0-9_-]{43}$/D', $state)) {
@@ -51,7 +57,9 @@ final class OidcBrowserProof
                 throw new RuntimeException('Invalid browser proof');
             }
 
-            return Policy::userId($claims->sub);
+            // Old signers have no administrator assertion; strings/integers
+            // must never be coerced into an authority grant.
+            return ['subject' => Policy::userId($claims->sub), 'system_admin' => ($claims->system_admin ?? false) === true];
         } catch (\Throwable) {
             // Never include signed identity material or callback parameters.
             throw new BrowserApprovalFormError('approval_proof_invalid_or_expired');

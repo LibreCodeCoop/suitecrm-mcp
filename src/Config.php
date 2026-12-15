@@ -23,6 +23,7 @@ final readonly class Config
         public bool $workflowsReviewed,
         public array $allowedHosts,
         public ?string $browserApprovalPublicKey = null,
+        public bool $delegatedAdminApproval = false,
     ) {
     }
 
@@ -90,6 +91,7 @@ final readonly class Config
             (getenv('MCP_WORKFLOWS_REVIEWED') ?: 'false') === 'true',
             array_values(array_filter(array_map('trim', explode(',', getenv('MCP_ALLOWED_HOSTS') ?: 'nginx,localhost,127.0.0.1')))),
             $browserKey,
+            (getenv('MCP_DELEGATED_ADMIN_APPROVAL') ?: 'false') === 'true',
         );
     }
 

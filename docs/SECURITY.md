@@ -76,3 +76,22 @@ Synthetic PHPUnit and Docker smoke tests are necessary but not sufficient.
 Each installation must test two real identities with different SuiteCRM ACLs,
 revocation and refresh, negative field/module access, OAuth error paths,
 CSRF/replay protections, and safe recoverability.
+
+### Delegated browser approval
+
+Owner approval remains the default. An installation may explicitly enable
+`MCP_DELEGATED_ADMIN_APPROVAL=true` with a compatible SuiteCRM OIDC signer.
+Only an active, fully authenticated native **system administrator** (the
+native `is_admin` bit, not a role name or IdP group) may review a different
+actor's pending proposal. SuiteCRM's native ACL grants system administrators
+global access; this is not a general equivalence check for restricted roles.
+The administrator's signed assertion is validated before disclosure.
+The CSRF-protected confirmation starts a second, independently browser-bound
+proof round trip, requiring the same administrator and a fresh native
+authorization check. The exact reviewed digest is bound to that transaction.
+The state transition and requester/approver/timestamp/digest audit are
+atomic. Execution remains restricted to the original actor and existing
+write gates, stale-state guards, API ACLs and allowed fields. A revoked or
+demoted administrator cannot complete the second round trip; prior approval
+does not impersonate the administrator or grant the requester extra access.
+Older signers and disabled configuration deny delegated approval.
