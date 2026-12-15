@@ -15,6 +15,17 @@ use SuiteCrmMcp\SuiteCrmRepository;
 use SuiteCrmMcp\TokenVault;
 
 require dirname(__DIR__).'/vendor/autoload.php';
+
+function approvalSuccess(string $id): never
+{
+    header('Content-Type: text/html; charset=utf-8');
+    header("Content-Security-Policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    echo '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>SuiteCRM</title><body>';
+    echo '<h1>Aprovação registrada</h1><p>Retorne ao ChatGPT e solicite a execução da proposta ';
+    echo htmlspecialchars($id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    echo '.</p></body></html>';
+    exit;
+}
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
@@ -62,17 +73,21 @@ try {
             $_COOKIE[$reviewCookie] ?? null,
             $_POST['csrf'] ?? null
         );
-        $id = $approvals->approve($ticket, $csrf);
+        $result = $approvals->approve($ticket, $csrf);
         setcookie($reviewCookie, '', [
             'expires' => time() - 3600, 'path' => $issuerPath,
             'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
         ]);
-        header('Content-Type: text/html; charset=utf-8');
-        echo '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>SuiteCRM</title><body>';
-        echo '<h1>Aprovação registrada</h1><p>Retorne ao ChatGPT e solicite a execução da proposta ';
-        echo htmlspecialchars($id, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        echo '.</p></body></html>';
-        exit;
+        if (is_array($result)) {
+            $loginCookie = BrowserApprovalForm::cookieName('login', $result['state']);
+            setcookie($loginCookie, $result['binding'], [
+                'expires' => time() + 300, 'path' => $issuerPath,
+                'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
+            ]);
+            header('Location: '.$result['destination'], true, 303);
+            exit;
+        }
+        approvalSuccess($result);
     }
     if ($path === '/.well-known/oauth-authorization-server'.$issuerPath
         && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
@@ -101,6 +116,9 @@ try {
                 'expires' => time() - 3600, 'path' => $issuerPath,
                 'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
             ]);
+            if (isset($review['approved_id'])) {
+                approvalSuccess($review['approved_id']);
+            }
             // A no-referrer policy on the review document causes browsers to
             // send Origin: null for its HTML form POST. Send only the origin,
             // never the OAuth callback path, code or state in Referer.
@@ -112,6 +130,8 @@ try {
             ]);
             $proposal = $review['proposal']['proposal'];
             $summary = json_encode([
+                'requester' => $proposal['actor_sub'],
+                'approver' => $review['approver'],
                 'operation' => $proposal['operation'],
                 'module' => $proposal['module'],
                 'record_id' => $proposal['record_id'],
@@ -158,7 +178,7 @@ try {
         echo '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>SuiteCRM: aprovação não concluída</title>';
         echo '<body><h1>Não foi possível concluir a aprovação</h1>';
         $guidance = match ($reason) {
-            'approval_account_mismatch' => 'A conta autenticada no SuiteCRM não corresponde à conta que solicitou a alteração pelo ChatGPT. Saia do SuiteCRM e do provedor de identidade, ou use uma janela privativa, e entre com a conta pessoal vinculada ao MCP.',
+            'approval_account_mismatch' => 'A conta autenticada não é a solicitante nem possui autorização de administrador para esta aprovação delegada. Verifique a conta, a política de aprovação e sua sessão.',
             'approval_login_cookie_missing', 'approval_login_cookie_invalid' => 'O navegador não apresentou a sessão de aprovação original. Abra o link diretamente em uma única janela do navegador e permita cookies do domínio do CRM.',
             'approval_login_state_expired_or_used', 'session_expired_or_used', 'approval_proof_invalid_or_expired' => 'A tentativa de autenticação expirou, já foi utilizada ou não pôde ser validada. Abra novamente o link original para iniciar outra tentativa.',
             'approval_proposal_unavailable' => 'A proposta não está disponível para aprovação. Confira seu status no ChatGPT e solicite uma nova proposta apenas se necessário.',

@@ -38,6 +38,10 @@ final class ApprovalGate
             expires_at INTEGER NOT NULL,
             created_at INTEGER NOT NULL
         )');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS browser_approval_audit (
+            proposal_id TEXT PRIMARY KEY, digest TEXT NOT NULL, actor TEXT NOT NULL,
+            approver TEXT NOT NULL, approved_at INTEGER NOT NULL
+        )');
     }
 
     public static function canonical(array $plan): string
@@ -229,14 +233,42 @@ final class ApprovalGate
             throw new ProposalAccessDenied('Proposal does not belong to this user');
         }
         $plan = json_decode($this->decrypt($row['payload']), true, 64, JSON_THROW_ON_ERROR);
+        $audit = $this->db->prepare('SELECT approver, approved_at FROM browser_approval_audit WHERE proposal_id=? AND digest=? AND actor=?');
+        $audit->execute([$id, $row['digest'], $actor]);
+        $approval = $audit->fetch() ?: null;
         return [
             'browser_approval_url' => $this->config->oauthIssuer.'/approve?proposal_id='.$plan['id'],
             'proposal' => $plan,
+            'browser_approval' => $approval,
             'digest' => $row['digest'],
             'status' => in_array($row['state'], ['pending', 'approved'], true) && time() >= (int)$row['expires_at']
                 ? 'expired' : $row['state'],
             'approval_message' => self::approvalMessage($plan, $row['digest']),
         ];
+    }
+
+    /**
+     * Only called with identity verified by OidcBrowserProof. Native system
+     * administrators have global authority in SuiteCRM (not a custom role).
+     * Non-admins retain the exact owner-only boundary.
+     */
+    public function statusForBrowser(string $approver, string $proposalId, bool $systemAdmin): array
+    {
+        try {
+            return $this->status($approver, $proposalId);
+        } catch (ProposalAccessDenied $denied) {
+            if (!$this->config->delegatedAdminApproval || !$systemAdmin) {
+                throw $denied;
+            }
+        }
+        $q = $this->db->prepare('SELECT actor FROM plans WHERE id=? AND state=? AND expires_at>?');
+        $q->execute([Policy::recordId($proposalId), 'pending', time()]);
+        $actor = $q->fetchColumn();
+        if (!is_string($actor)) {
+            throw new ProposalAccessDenied('Proposal is not available for review');
+        }
+
+        return $this->status($actor, $proposalId);
     }
 
     /** Check existence without revealing any proposal fields or CRM data. */
@@ -248,8 +280,8 @@ final class ApprovalGate
         return $q->fetchColumn() !== false;
     }
 
-    /** Used only by the browser approval route after personal CRM OAuth login. */
-    public function markBrowserApproved(string $actor, string $proposalId): void
+    /** Used only by the browser approval route after a verified personal CRM proof. */
+    public function markBrowserApproved(string $actor, string $proposalId, ?string $approver = null, ?string $expectedDigest = null, bool $systemAdmin = false): void
     {
         if (!$this->config->allowWrites || !$this->config->workflowsReviewed) {
             throw new RuntimeException('Writes are disabled by server policy');
@@ -258,10 +290,28 @@ final class ApprovalGate
         if ($view['status'] !== 'pending') {
             throw new RuntimeException('Proposal is no longer pending');
         }
-        $stmt = $this->db->prepare('UPDATE plans SET state=? WHERE id=? AND actor=? AND digest=? AND state=? AND expires_at>?');
-        $stmt->execute(['approved', $proposalId, $actor, $view['digest'], 'pending', time()]);
-        if ($stmt->rowCount() !== 1) {
-            throw new RuntimeException('Proposal already approved or expired');
+        $approver ??= $actor;
+        if ($approver !== $actor && (!$this->config->delegatedAdminApproval || !$systemAdmin || $expectedDigest === null)) {
+            throw new ProposalAccessDenied('Delegated approval is not authorized');
+        }
+        if ($expectedDigest !== null && !hash_equals($view['digest'], $expectedDigest)) {
+            throw new RuntimeException('Reviewed proposal digest has changed');
+        }
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare('UPDATE plans SET state=? WHERE id=? AND actor=? AND digest=? AND state=? AND expires_at>?');
+            $stmt->execute(['approved', $proposalId, $actor, $view['digest'], 'pending', time()]);
+            if ($stmt->rowCount() !== 1) {
+                throw new RuntimeException('Proposal already approved or expired');
+            }
+            $this->db->prepare('INSERT INTO browser_approval_audit VALUES (?,?,?,?,?)')
+                ->execute([$proposalId, $view['digest'], $actor, $approver, time()]);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $error;
         }
     }
 
@@ -283,7 +333,7 @@ final class ApprovalGate
         $view = $this->status($actor, $proposalId);
         // Compatibility with MCP clients that expose only the signed executor.
         // An empty signature is not an approval: the browser must already have
-        // authenticated the same CRM user and approved this exact proposal.
+        // authenticated an authorized CRM user and approved this exact proposal.
         if ($signature === '' && $view['status'] === 'approved') {
             return $this->applyBrowserApproved($actor, $proposalId);
         }

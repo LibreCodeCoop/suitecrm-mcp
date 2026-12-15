@@ -21,6 +21,7 @@ final class BrowserApprovalTest extends TestCase
     private Config $config;
     private CrmGateway $gateway;
     private const SUBJECT = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+    private const ADMIN = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
     private string $secretKey;
     private string $binding;
 
@@ -31,6 +32,13 @@ final class BrowserApprovalTest extends TestCase
         $keypair = sodium_crypto_sign_keypair();
         $this->secretKey = sodium_crypto_sign_secretkey($keypair);
         $this->binding = BrowserApproval::browserBinding();
+        $this->configure(sodium_crypto_sign_publickey($keypair));
+        $this->gateway = $this->createStub(CrmGateway::class);
+        $this->gateway->method('writeApproved')->willReturn(['record_id' => '11111111-2222-4333-a444-555555555555']);
+    }
+
+    private function configure(string $publicKey, bool $delegation = false): void
+    {
         $this->config = new Config(
             'https://crm.example.com/legacy',
             'synthetic-client',
@@ -43,10 +51,9 @@ final class BrowserApprovalTest extends TestCase
             true,
             true,
             ['nginx'],
-            sodium_crypto_sign_publickey($keypair)
+            $publicKey,
+            $delegation
         );
-        $this->gateway = $this->createStub(CrmGateway::class);
-        $this->gateway->method('writeApproved')->willReturn(['record_id' => '11111111-2222-4333-a444-555555555555']);
     }
 
     protected function tearDown(): void
@@ -206,5 +213,125 @@ final class BrowserApprovalTest extends TestCase
         self::assertSame($first, $browser->approve($review1['ticket'], $review1['csrf']));
         self::assertSame('approved', $gate->status('1', $first)['status']);
         self::assertSame('approved', $gate->status('1', $second)['status']);
+    }
+
+    private function enableDelegation(): void
+    {
+        $this->configure(sodium_crypto_sign_publickey_from_secretkey($this->secretKey), true);
+    }
+
+    private function adminProof(string $state, array $overrides = []): string
+    {
+        return $this->proof($state, array_replace(['sub' => self::ADMIN, 'system_admin' => true], $overrides));
+    }
+
+    public function testAdminClaimAloneCannotEnableDelegation(): void
+    {
+        [$gate, $browser, $id, $state] = $this->setupReview();
+        try {
+            $browser->complete($state, $this->adminProof($state), $this->binding);
+            self::fail('Opt-in was bypassed');
+        } catch (BrowserApprovalFormError $error) {
+            self::assertSame('approval_account_mismatch', $error->reason);
+            self::assertSame('pending', $gate->status(self::SUBJECT, $id)['status']);
+        }
+    }
+
+    public function testDelegationDeniesMissingFalseOrNonBooleanAdminClaim(): void
+    {
+        $this->enableDelegation();
+        foreach ([null, false, 'true', 1] as $claim) {
+            [$gate, $browser, $id, $state] = $this->setupReview();
+            try {
+                $browser->complete($state, $this->adminProof($state, ['system_admin' => $claim]), $this->binding);
+                self::fail('Non-admin reviewed another actor proposal');
+            } catch (BrowserApprovalFormError $error) {
+                self::assertSame('approval_account_mismatch', $error->reason);
+                self::assertSame('pending', $gate->status(self::SUBJECT, $id)['status']);
+            }
+        }
+    }
+
+    public function testDelegatedAdminReviewRequiresFreshSameAdminAndExecutesAsRequester(): void
+    {
+        $this->enableDelegation();
+        $this->gateway = $this->createMock(CrmGateway::class);
+        $this->gateway->expects(self::once())->method('writeApproved')->with(
+            self::SUBJECT,
+            'create',
+            'Accounts',
+            ['name' => 'SYNTHETIC BROWSER APPROVAL TEST'],
+            null
+        )->willReturn(['record_id' => '11111111-2222-4333-a444-555555555555']);
+        [$gate, $browser, $id, $state] = $this->setupReview();
+        $review = $browser->complete($state, $this->adminProof($state), $this->binding);
+        self::assertSame(self::SUBJECT, $review['proposal']['proposal']['actor_sub']);
+        self::assertSame(self::ADMIN, $review['approver']);
+        try {
+            $gate->status(self::ADMIN, $id);
+            self::fail('Delegated review leaked into the MCP owner-only tool');
+        } catch (\SuiteCrmMcp\ProposalAccessDenied) {
+            self::assertSame('pending', $gate->status(self::SUBJECT, $id)['status']);
+        }
+        try {
+            $browser->approve($review['ticket'], 'bad-csrf');
+            self::fail('Invalid CSRF accepted');
+        } catch (BrowserApprovalFormError $error) {
+            self::assertSame('csrf_invalid', $error->reason);
+        }
+        $confirmation = $browser->approve($review['ticket'], $review['csrf']);
+        self::assertIsArray($confirmation);
+        self::assertSame('pending', $gate->status(self::SUBJECT, $id)['status']);
+        self::assertTrue($browser->hasState($confirmation['state']));
+        try {
+            $browser->complete($confirmation['state'], $this->adminProof($confirmation['state']), BrowserApproval::browserBinding());
+            self::fail('Another browser confirmed the approval');
+        } catch (BrowserApprovalFormError $error) {
+            self::assertSame('approval_login_cookie_invalid', $error->reason);
+        }
+        $result = $browser->complete($confirmation['state'], $this->adminProof($confirmation['state']), $confirmation['binding']);
+        self::assertSame($id, $result['approved_id']);
+        self::assertFalse($browser->hasState($confirmation['state']));
+        $view = $gate->status(self::SUBJECT, $id);
+        self::assertSame('approved', $view['status']);
+        self::assertSame(self::ADMIN, $view['browser_approval']['approver']);
+        self::assertSame(self::SUBJECT, $view['proposal']['actor_sub']);
+        self::assertGreaterThan(0, $view['browser_approval']['approved_at']);
+        self::assertSame('applied', $gate->applyBrowserApproved(self::SUBJECT, $id)['status']);
+        self::assertSame(self::ADMIN, $gate->status(self::SUBJECT, $id)['browser_approval']['approver']);
+        $this->expectException(RuntimeException::class);
+        $gate->applyBrowserApproved(self::SUBJECT, $id);
+    }
+
+    public function testDelegatedConfirmationRejectsDemotionOrDifferentAdmin(): void
+    {
+        $this->enableDelegation();
+        foreach ([['system_admin' => false], ['sub' => 'cccccccc-cccc-4ccc-accc-cccccccccccc']] as $claim) {
+            [$gate, $browser, $id, $state] = $this->setupReview();
+            $review = $browser->complete($state, $this->adminProof($state), $this->binding);
+            $confirmation = $browser->approve($review['ticket'], $review['csrf']);
+            try {
+                $browser->complete($confirmation['state'], $this->adminProof($confirmation['state'], $claim), $confirmation['binding']);
+                self::fail('Demoted or different admin confirmed approval');
+            } catch (BrowserApprovalFormError $error) {
+                self::assertSame('approval_account_mismatch', $error->reason);
+                self::assertSame('pending', $gate->status(self::SUBJECT, $id)['status']);
+                self::assertFalse($browser->hasState($confirmation['state']));
+            }
+        }
+    }
+
+    public function testDelegatedApprovalRejectsChangedDigestAndNoAuditOnFailure(): void
+    {
+        $this->enableDelegation();
+        [$gate, , $id] = $this->setupReview();
+        try {
+            $gate->markBrowserApproved(self::SUBJECT, $id, self::ADMIN, str_repeat('a', 64), true);
+            self::fail('Wrong reviewed digest accepted');
+        } catch (RuntimeException) {
+            $view = $gate->status(self::SUBJECT, $id);
+            self::assertSame('pending', $view['status']);
+            self::assertNull($view['browser_approval']);
+        }
     }
 }
