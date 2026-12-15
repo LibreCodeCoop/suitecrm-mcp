@@ -7,7 +7,7 @@ declare(strict_types=1);
 namespace SuiteCrmMcp;
 
 use Mcp\Schema\ToolAnnotations;
-use Mcp\Server;
+use Mcp\Server\Server;
 use Mcp\Server\Session\FileSessionStore;
 
 /** Single source of truth for every tool visible to ChatGPT. */
