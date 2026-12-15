@@ -226,7 +226,7 @@ final class ApprovalGate
         $stmt->execute([$id, $actor]);
         $row = $stmt->fetch();
         if (!$row) {
-            throw new RuntimeException('Proposal does not belong to this user');
+            throw new ProposalAccessDenied('Proposal does not belong to this user');
         }
         $plan = json_decode($this->decrypt($row['payload']), true, 64, JSON_THROW_ON_ERROR);
         return [

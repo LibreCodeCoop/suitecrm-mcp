@@ -54,7 +54,7 @@ final class OidcBrowserProof
             return Policy::userId($claims->sub);
         } catch (\Throwable) {
             // Never include signed identity material or callback parameters.
-            throw new RuntimeException('Invalid or expired OIDC browser approval proof');
+            throw new BrowserApprovalFormError('approval_proof_invalid_or_expired');
         }
     }
 
@@ -62,7 +62,7 @@ final class OidcBrowserProof
     {
         $key = $this->config->browserApprovalPublicKey;
         if ($key === null || strlen($key) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES) {
-            throw new RuntimeException('Modern OIDC browser approval is not configured');
+            throw new BrowserApprovalFormError('approval_not_configured');
         }
 
         return $key;

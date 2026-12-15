@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use SuiteCrmMcp\ApprovalGate;
 use SuiteCrmMcp\BrowserApproval;
+use SuiteCrmMcp\BrowserApprovalFormError;
 use SuiteCrmMcp\Config;
 use SuiteCrmMcp\CrmGateway;
 
@@ -105,7 +106,8 @@ final class BrowserApprovalTest extends TestCase
             try {
                 $browser->complete($state, $this->proof($state, $claims), $this->binding);
                 self::fail('Invalid proof accepted');
-            } catch (RuntimeException) {
+            } catch (BrowserApprovalFormError $error) {
+                self::assertSame('approval_proof_invalid_or_expired', $error->reason);
                 self::assertSame('pending', $gate->status(self::SUBJECT, $id)['status']);
                 self::assertFalse($browser->hasState($state));
             }
@@ -146,7 +148,8 @@ final class BrowserApprovalTest extends TestCase
         try {
             $browser->complete($state, $proof, BrowserApproval::browserBinding());
             self::fail('Proof accepted in another browser');
-        } catch (RuntimeException) {
+        } catch (BrowserApprovalFormError $error) {
+            self::assertSame('approval_login_cookie_invalid', $error->reason);
             self::assertSame('pending', $gate->status(self::SUBJECT, $id)['status']);
             self::assertTrue($browser->hasState($state));
         }
@@ -157,11 +160,13 @@ final class BrowserApprovalTest extends TestCase
     public function testWrongCrmIdentityCannotApproveSomeoneElsesProposal(): void
     {
         [$gate, $browser, $id, $state] = $this->setupReview();
-        $this->expectException(RuntimeException::class);
         try {
             $browser->complete($state, $this->proof($state, ['sub' => 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb']), $this->binding);
-        } finally {
-            self::assertSame('pending', $gate->status('aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', $id)['status']);
+            self::fail('Wrong identity was accepted');
+        } catch (BrowserApprovalFormError $error) {
+            self::assertSame('approval_account_mismatch', $error->reason);
+            self::assertFalse($browser->hasState($state));
+            self::assertSame('pending', $gate->status(self::SUBJECT, $id)['status']);
         }
     }
 
@@ -176,8 +181,12 @@ final class BrowserApprovalTest extends TestCase
     {
         [, $browser, , $state] = $this->setupReview();
         $browser->complete($state, $this->proof($state), $this->binding);
-        $this->expectException(RuntimeException::class);
-        $browser->complete($state, $this->proof($state), $this->binding);
+        try {
+            $browser->complete($state, $this->proof($state), $this->binding);
+            self::fail('Consumed state was accepted');
+        } catch (BrowserApprovalFormError $error) {
+            self::assertSame('approval_login_state_expired_or_used', $error->reason);
+        }
     }
     public function testNativePersonalIdentityAndParallelReviewCookies(): void
     {
