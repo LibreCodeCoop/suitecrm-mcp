@@ -159,11 +159,11 @@ final readonly class Config
         if (($parts['scheme'] ?? '') === 'https') {
             return preg_match('/^[a-z0-9.-]+$/D', $parts['host']) === 1;
         }
-        // RFC 8252 native-app loopback redirect, e.g. Claude Code --callback-port.
+        // RFC 8252 loopback redirect with a fixed port (Claude Code, Gemini CLI).
         return ($parts['scheme'] ?? '') === 'http'
             && in_array($parts['host'], ['localhost', '127.0.0.1'], true)
             && is_int($parts['port'] ?? null) && $parts['port'] >= 1024
-            && $parts['path'] === '/callback';
+            && in_array($parts['path'], ['/callback', '/oauth/callback'], true);
     }
 
     private static function required(string $key): string
