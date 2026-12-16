@@ -12,4 +12,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
+      - name: Pull public images anonymously
+        # The runner image ships a rejected Docker Hub login.
+        run: docker logout
+      - name: SPDX licensing
+        run: docker run --rm --network none -v "$PWD:/data:ro" -w /data fsfe/reuse:6@sha256:2748d04c2adeb747c9a44831bc99a9cbfd7bf7ff6fc371a4b63204944e3e47b6 lint

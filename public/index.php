@@ -28,20 +28,31 @@ try {
     $config = Config::fromEnvironment();
     $psr17 = new Psr17Factory();
     $request = (new ServerRequestCreator($psr17, $psr17, $psr17, $psr17))->fromGlobals();
+    // Set only by the public edge (oauth-edge.conf).
+    $public = ($_SERVER['SUITECRM_MCP_EDGE'] ?? '') === 'public';
+    if ($public) {
+        // With X-Forwarded-Proto, Nyholm adds the URI host to the received one.
+        $request = $request->withHeader('Host', (string) ($_SERVER['HTTP_HOST'] ?? ''));
+    }
+    $resource = $public ? $config->publicResourceUri : $config->mcpResourceUri;
+    if ($resource === null || ($public && $request->getUri()->getPath() !== (string) parse_url($resource, PHP_URL_PATH)
+        && $request->getUri()->getPath() !== '/.well-known/oauth-protected-resource'.parse_url($resource, PHP_URL_PATH))) {
+        http_response_code(404);
+        exit;
+    }
     // Dedicated, audience-bound MCP tokens are issued by the local PHP broker.
-    $validator = new LocalTokenValidator($config);
-    // OAuth must advertise the same public resource and issuer used by
-    // ChatGPT, or its OAuth resource parameter cannot match issued tokens.
-    // The MCP transport remains private: no incoming Internet port is opened.
+    $validator = new LocalTokenValidator($config, $resource);
+    // OAuth must advertise the same resource and issuer used by the client,
+    // or its OAuth resource parameter cannot match issued tokens.
     $metadata = new ProtectedResourceMetadata(
-        resource: $config->mcpResourceUri,
+        resource: $resource,
         authorizationServers: [$config->oauthIssuer],
         scopesSupported: ['mcp:read'],
     );
     // tunnel-client discovers metadata at the private transport path /mcp,
     // while the canonical RFC 9728 path is derived from the hosted resource.
     // Alias only this metadata GET; all other requests preserve their URI.
-    if ($request->getMethod() === 'GET'
+    if (!$public && $request->getMethod() === 'GET'
         && $request->getUri()->getPath() === '/.well-known/oauth-protected-resource/mcp') {
         $request = $request->withUri(
             $request->getUri()->withPath($metadata->getMetadataPath())
@@ -53,7 +64,9 @@ try {
         streamFactory: $psr17,
         middleware: [
             new CorsMiddleware(allowedOrigins: []),
-            new DnsRebindingProtectionMiddleware(allowedHosts: $config->allowedHosts),
+            new DnsRebindingProtectionMiddleware(
+                allowedHosts: $public ? [(string) parse_url($resource, PHP_URL_HOST)] : $config->allowedHosts
+            ),
             new ProtectedResourceMetadataMiddleware($metadata),
             new AuthorizationMiddleware(
                 $validator,

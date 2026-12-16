@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 LibreCode coop and contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Optional public MCP resource; replace host and /suitecrm-mcp segment.
+location = /.well-known/oauth-protected-resource/suitecrm-mcp/mcp {
+    access_log off;
+    limit_except GET { deny all; }
+    resolver 127.0.0.11 ipv6=off valid=30s;
+    set $librecode_mcp_oauth_upstream "http://suitecrm-mcp-oauth-edge:8081";
+    proxy_pass $librecode_mcp_oauth_upstream$request_uri;
+    proxy_http_version 1.1;
+    proxy_set_header Host crm.example.com;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Connection "";
+    proxy_connect_timeout 4s;
+    proxy_read_timeout 15s;
+    proxy_redirect off;
+}
+
+location = /suitecrm-mcp/mcp {
+    access_log off;
+    limit_except GET POST DELETE { deny all; }
+    client_max_body_size 1m;
+    resolver 127.0.0.11 ipv6=off valid=30s;
+    set $librecode_mcp_oauth_upstream "http://suitecrm-mcp-oauth-edge:8081";
+    proxy_pass $librecode_mcp_oauth_upstream$request_uri;
+    proxy_http_version 1.1;
+    proxy_set_header Host crm.example.com;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Connection "";
+    proxy_connect_timeout 4s;
+    proxy_read_timeout 95s;
+    proxy_buffering off;
+    proxy_redirect off;
+}

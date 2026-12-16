@@ -46,6 +46,8 @@ MCP_OAUTH_REDIRECT_URI=https://chatgpt.com/oauth/smoke/callback
 MCP_RESOURCE_URI=https://api.openai.com/v1/mcp/tunnel_0123456789abcdef0123456789abcdef
 OPENAI_TUNNEL_ID=tunnel_0123456789abcdef0123456789abcdef
 MCP_ALLOWED_HOSTS=127.0.0.1,localhost,nginx,crm.example.com
+MCP_PUBLIC_RESOURCE_URI=https://crm.example.com/suitecrm-mcp/mcp
+MCP_PUBLIC_OAUTH_CLIENTS=synthetic-claude-client=https://claude.ai/api/mcp/auth_callback
 EOF
 if [[ "$SMOKE_UID" != "$(id -u)" ]]; then
   chown -R "$SMOKE_UID:$SMOKE_GID" "$SMOKE_DIR/secrets" "$SMOKE_DIR/var"
@@ -162,7 +164,33 @@ private_token_public=$(compose exec -T oauth-edge wget -T 10 -t 1 -S \
     --header='Host: crm.example.com' -O /dev/null \
     http://127.0.0.1:8081/oauth/token 2>&1 || true)
 [[ "$private_token_public" == *'404 Not Found'* ]]
+# Optional direct HTTPS resource: bearer-only, its own RFC 9728 metadata,
+# exact host and path; the private /mcp stays unreachable from the edge.
+public_unauthenticated=$(compose exec -T oauth-edge wget -T 10 -t 1 -S \
+    --header='Host: crm.example.com' --header='Content-Type: application/json' \
+    --post-data='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+    -O /dev/null http://127.0.0.1:8081/suitecrm-mcp/mcp 2>&1 || true)
+[[ "$public_unauthenticated" == *'401 Unauthorized'* ]]
+# busybox wget hides headers of error responses; read the challenge with PHP.
+public_challenge=$(compose exec -T app php -r '
+  $c = stream_context_create(["http" => ["method" => "POST", "ignore_errors" => true,
+    "header" => "Host: crm.example.com\r\nX-Forwarded-Proto: https\r\nContent-Type: application/json\r\n", "content" => "{}"]]);
+  @file_get_contents("http://oauth-edge:8081/suitecrm-mcp/mcp", false, $c);
+  echo implode("\n", $http_response_header ?? []);')
+[[ "$public_challenge" == *'resource_metadata="https://crm.example.com/.well-known/oauth-protected-resource/suitecrm-mcp/mcp"'* ]]
+public_prmd=$(compose exec -T oauth-edge wget -T 10 -t 1 -q --header='Host: crm.example.com' -O - \
+    http://127.0.0.1:8081/.well-known/oauth-protected-resource/suitecrm-mcp/mcp)
+[[ "$public_prmd" == *'"resource":"https://crm.example.com/suitecrm-mcp/mcp"'* ]]
+[[ "$public_prmd" == *'"authorization_servers":["https://crm.example.com/suitecrm-mcp-auth"]'* ]]
+public_forged_host=$(compose exec -T oauth-edge wget -T 10 -t 1 -S \
+    --header='Host: attacker.example.test' --post-data='{}' -O /dev/null \
+    http://127.0.0.1:8081/suitecrm-mcp/mcp 2>&1 || true)
+[[ "$public_forged_host" == *'403 Forbidden'* ]]
+public_other_path=$(compose exec -T oauth-edge wget -T 10 -t 1 -S \
+    --header='Host: crm.example.com' --post-data='{}' -O /dev/null \
+    http://127.0.0.1:8081/other-segment/mcp 2>&1 || true)
+[[ "$public_other_path" == *'404 Not Found'* ]]
 bad_token=$(compose exec -T nginx wget -T 10 -t 1 -S -O /dev/null \
     --post-data='grant_type=refresh_token' http://127.0.0.1:8080/oauth/token 2>&1 || true)
 [[ "$bad_token" == *'400 Bad Request'* ]]
-echo "smoke=passed; isolated_synthetic_data=true; public_mcp=false; oauth_token_post_only=true; generic_token_private=true; nginx_replacement_safe=true"
+echo "smoke=passed; isolated_synthetic_data=true; private_mcp_exposed=false; public_resource_bearer_only=true; oauth_token_post_only=true; generic_token_private=true; nginx_replacement_safe=true"

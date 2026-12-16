@@ -14,7 +14,7 @@ use Mcp\Server\Transport\Http\OAuth\AuthorizationTokenValidatorInterface;
 
 final class LocalTokenValidator implements AuthorizationTokenValidatorInterface
 {
-    public function __construct(private readonly Config $config)
+    public function __construct(private readonly Config $config, private readonly ?string $resource = null)
     {
     }
 
@@ -23,12 +23,26 @@ final class LocalTokenValidator implements AuthorizationTokenValidatorInterface
         return hash_hkdf('sha256', $config->encryptionKey, 32, 'librecode-mcp-oauth-signing-v1');
     }
 
+    /** @param array<mixed> $claims */
+    private function audienceAllowed(array $claims): bool
+    {
+        $expected = $this->resource ?? $this->config->mcpResourceUri;
+        if (($claims['aud'] ?? null) !== $expected) {
+            return false;
+        }
+        if ($expected === $this->config->mcpResourceUri) {
+            return true;
+        }
+        return $expected === $this->config->publicResourceUri
+            && array_key_exists((string) ($claims['client_id'] ?? ''), $this->config->publicClients);
+    }
+
     public function validate(string $accessToken): AuthorizationResult
     {
         try {
             $claims = (array) JWT::decode($accessToken, new Key(self::signingKey($this->config), 'HS256'));
             if (($claims['iss'] ?? null) !== $this->config->oauthIssuer
-                || ($claims['aud'] ?? null) !== $this->config->mcpResourceUri
+                || !$this->audienceAllowed($claims)
                 || ($claims['token_use'] ?? null) !== 'access'
                 || !is_string($claims['sub'] ?? null)
                 || !is_string($claims['scope'] ?? null)
