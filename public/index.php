@@ -30,6 +30,10 @@ try {
     $request = (new ServerRequestCreator($psr17, $psr17, $psr17, $psr17))->fromGlobals();
     // Set only by the public edge (oauth-edge.conf).
     $public = ($_SERVER['SUITECRM_MCP_EDGE'] ?? '') === 'public';
+    if ($public) {
+        // With X-Forwarded-Proto, Nyholm adds the URI host to the received one.
+        $request = $request->withHeader('Host', (string) ($_SERVER['HTTP_HOST'] ?? ''));
+    }
     $resource = $public ? $config->publicResourceUri : $config->mcpResourceUri;
     if ($resource === null || ($public && $request->getUri()->getPath() !== (string) parse_url($resource, PHP_URL_PATH)
         && $request->getUri()->getPath() !== '/.well-known/oauth-protected-resource'.parse_url($resource, PHP_URL_PATH))) {

@@ -174,7 +174,7 @@ public_unauthenticated=$(compose exec -T oauth-edge wget -T 10 -t 1 -S \
 # busybox wget hides headers of error responses; read the challenge with PHP.
 public_challenge=$(compose exec -T app php -r '
   $c = stream_context_create(["http" => ["method" => "POST", "ignore_errors" => true,
-    "header" => "Host: crm.example.com\r\nContent-Type: application/json\r\n", "content" => "{}"]]);
+    "header" => "Host: crm.example.com\r\nX-Forwarded-Proto: https\r\nContent-Type: application/json\r\n", "content" => "{}"]]);
   @file_get_contents("http://oauth-edge:8081/suitecrm-mcp/mcp", false, $c);
   echo implode("\n", $http_response_header ?? []);')
 [[ "$public_challenge" == *'resource_metadata="https://crm.example.com/.well-known/oauth-protected-resource/suitecrm-mcp/mcp"'* ]]
