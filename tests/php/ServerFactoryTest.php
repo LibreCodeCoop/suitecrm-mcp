@@ -6,7 +6,7 @@ declare(strict_types=1);
 
 namespace SuiteCrmMcp\Tests;
 
-use Mcp\Server;
+use Mcp\Server\Server;
 use PHPUnit\Framework\TestCase;
 use SuiteCrmMcp\ApprovalGate;
 use SuiteCrmMcp\Config;
