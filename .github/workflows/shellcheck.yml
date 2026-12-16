@@ -16,4 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Pull public images anonymously
+        # The runner image ships a rejected Docker Hub login.
+        run: docker logout
       - run: shellcheck --severity=warning tools/check-commits.sh tests/integration/docker-smoke.sh
