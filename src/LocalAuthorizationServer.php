@@ -77,9 +77,36 @@ final class LocalAuthorizationServer
     }
     private function requireClient(string $client, string $redirect): void
     {
-        if ($this->redirectUri === '' || !hash_equals($this->clientId, $client)
-            || !hash_equals($this->redirectUri, $redirect)) {
+        $registered = $this->registration($client);
+        if ($registered['redirect'] === '' || !hash_equals($registered['redirect'], $redirect)) {
             throw new RuntimeException('Unregistered OAuth client or redirect URI');
+        }
+    }
+
+    /** @return array{redirect:string,resource:string,indicatorRequired:bool} */
+    private function registration(mixed $client): array
+    {
+        if (is_string($client) && hash_equals($this->clientId, $client)) {
+            return ['redirect' => $this->redirectUri, 'resource' => $this->config->mcpResourceUri, 'indicatorRequired' => true];
+        }
+        if (is_string($client) && $this->config->publicResourceUri !== null) {
+            foreach ($this->config->publicClients as $known => $redirect) {
+                if (hash_equals((string) $known, $client)) {
+                    return ['redirect' => $redirect, 'resource' => $this->config->publicResourceUri, 'indicatorRequired' => false];
+                }
+            }
+        }
+        throw new RuntimeException('Unregistered OAuth client or redirect URI');
+    }
+
+    /** @param array<string,mixed> $request */
+    private function requireResource(string $client, array $request): void
+    {
+        $registered = $this->registration($client);
+        $resource = $request['resource'] ?? null;
+        if (($resource === null && $registered['indicatorRequired'])
+            || ($resource !== null && $resource !== $registered['resource'])) {
+            throw new RuntimeException('Invalid OAuth client or resource');
         }
     }
     public function start(array $query): string
@@ -93,11 +120,11 @@ final class LocalAuthorizationServer
             ($query['code_challenge_method'] ?? null) !== 'S256' ||
             ($query['response_type'] ?? null) !== 'code' ||
             !is_string($state) || strlen($state) < 16 || strlen($state) > 512 ||
-            ($query['resource'] ?? null) !== $this->config->mcpResourceUri ||
             !in_array(($query['scope'] ?? ''), ['mcp:read'], true)) {
             throw new RuntimeException('Invalid OAuth authorization request');
         }
         $this->requireClient($client, $redirect);
+        $this->requireResource($client, $query);
         $nonce = self::random();
         $this->db->prepare('DELETE FROM authorizations WHERE expires < ?')->execute([time()]);
         $this->db->prepare('DELETE FROM refresh_tokens WHERE expires < ?')->execute([time()]);
@@ -165,10 +192,10 @@ final class LocalAuthorizationServer
     public function token(array $form): array
     {
         $client = $form['client_id'] ?? null;
-        if (!is_string($client) || !hash_equals($this->clientId, $client) ||
-            ($form['resource'] ?? null) !== $this->config->mcpResourceUri) {
+        if (!is_string($client)) {
             throw new RuntimeException('Invalid OAuth client or resource');
         }
+        $this->requireResource($client, $form);
         $grant = $form['grant_type'] ?? '';
         if ($grant === 'authorization_code') {
             $code = $form['code'] ?? null;
@@ -248,7 +275,7 @@ final class LocalAuthorizationServer
         $generation = $vault->generation($subject);
         $now = time();
         $token = JWT::encode([
-            'iss' => $this->issuer(), 'aud' => $this->config->mcpResourceUri, 'sub' => $subject,
+            'iss' => $this->issuer(), 'aud' => $this->registration($client)['resource'], 'sub' => $subject,
             'client_id' => $client, 'scope' => 'mcp:read', 'token_use' => 'access',
             'generation' => $generation,
             'iat' => $now, 'nbf' => $now, 'exp' => $now + 600, 'jti' => self::random(),

@@ -24,6 +24,9 @@ final readonly class Config
         public array $allowedHosts,
         public ?string $browserApprovalPublicKey = null,
         public bool $delegatedAdminApproval = false,
+        public ?string $publicResourceUri = null,
+        /** @var array<string,string> client ID => exact redirect URI, bound to $publicResourceUri. */
+        public array $publicClients = [],
     ) {
     }
 
@@ -62,6 +65,11 @@ final readonly class Config
                 throw new RuntimeException('Production MCP resource must exactly match the configured OpenAI tunnel');
             }
         }
+        [$publicResource, $publicClients] = self::publicProfile(
+            $issuer,
+            $resource,
+            (string) (getenv('MCP_OAUTH_CLIENT_ID') ?: '')
+        );
         $dir = self::required('MCP_DATA_DIR');
         $key = base64_decode(trim(self::secret('MCP_TOKEN_ENCRYPTION_KEY_FILE')), true);
         if (!is_string($key) || strlen($key) !== SODIUM_CRYPTO_SECRETBOX_KEYBYTES) {
@@ -92,7 +100,70 @@ final readonly class Config
             array_values(array_filter(array_map('trim', explode(',', getenv('MCP_ALLOWED_HOSTS') ?: 'nginx,localhost,127.0.0.1')))),
             $browserKey,
             (getenv('MCP_DELEGATED_ADMIN_APPROVAL') ?: 'false') === 'true',
+            $publicResource,
+            $publicClients,
         );
+    }
+
+    /**
+     * Optional public resource; each client is bound to it only.
+     *
+     * @return array{0:?string,1:array<string,string>}
+     */
+    private static function publicProfile(string $issuer, string $tunnelResource, string $tunnelClient): array
+    {
+        $resource = trim((string) getenv('MCP_PUBLIC_RESOURCE_URI'));
+        $clients = trim((string) getenv('MCP_PUBLIC_OAUTH_CLIENTS'));
+        if ($resource === '' && $clients === '') {
+            return [null, []];
+        }
+        if ($resource === '' || $clients === '') {
+            throw new RuntimeException('Public MCP resource and its OAuth clients must be configured together');
+        }
+        $parts = parse_url($resource);
+        if (!is_array($parts) || ($parts['scheme'] ?? '') !== 'https'
+            || ($parts['host'] ?? null) !== parse_url($issuer, PHP_URL_HOST)
+            || isset($parts['port']) || isset($parts['user']) || isset($parts['pass'])
+            || isset($parts['query']) || isset($parts['fragment'])
+            || !preg_match('~^/[a-z0-9-]+/mcp$~D', (string) ($parts['path'] ?? ''))
+            || $parts['path'] === parse_url($issuer, PHP_URL_PATH).'/mcp'
+            || $resource === $tunnelResource) {
+            throw new RuntimeException('Public MCP resource must be /<segment>/mcp on the issuer HTTPS host');
+        }
+        $map = [];
+        foreach (explode(',', $clients) as $entry) {
+            $pair = explode('=', trim($entry), 2);
+            if (count($pair) !== 2) {
+                throw new RuntimeException('Public OAuth clients use client_id=redirect_uri entries');
+            }
+            [$id, $redirect] = array_map('trim', $pair);
+            if (!preg_match('/^[A-Za-z0-9._-]{8,128}$/D', $id) || $id === $tunnelClient || isset($map[$id])) {
+                throw new RuntimeException('Invalid or duplicate public OAuth client ID');
+            }
+            if (!self::validPublicRedirect($redirect)) {
+                throw new RuntimeException('Public OAuth redirect must be exact HTTPS or loopback with a fixed port');
+            }
+            $map[$id] = $redirect;
+        }
+        return [$resource, $map];
+    }
+
+    private static function validPublicRedirect(string $redirect): bool
+    {
+        $parts = parse_url($redirect);
+        if (!is_array($parts) || isset($parts['user']) || isset($parts['pass'])
+            || isset($parts['query']) || isset($parts['fragment']) || !is_string($parts['host'] ?? null)
+            || !str_starts_with((string) ($parts['path'] ?? ''), '/')) {
+            return false;
+        }
+        if (($parts['scheme'] ?? '') === 'https') {
+            return preg_match('/^[a-z0-9.-]+$/D', $parts['host']) === 1;
+        }
+        // RFC 8252 native-app loopback redirect, e.g. Claude Code --callback-port.
+        return ($parts['scheme'] ?? '') === 'http'
+            && in_array($parts['host'], ['localhost', '127.0.0.1'], true)
+            && is_int($parts['port'] ?? null) && $parts['port'] >= 1024
+            && $parts['path'] === '/callback';
     }
 
     private static function required(string $key): string
