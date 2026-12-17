@@ -279,12 +279,17 @@ final class PublicResourceTest extends TestCase
         self::assertNull(Config::fromEnvironment()->publicResourceUri);
         $this->environment([
             'MCP_PUBLIC_RESOURCE_URI' => self::PUBLIC,
-            'MCP_PUBLIC_OAUTH_CLIENTS' => self::WEB.'='.self::WEB_REDIRECT.', '.self::CODE.'='.self::CODE_REDIRECT,
+            'MCP_PUBLIC_OAUTH_CLIENTS' => self::WEB.'='.self::WEB_REDIRECT.', '.self::CODE.'='.self::CODE_REDIRECT
+                .',gemini-cli-synthetic=http://127.0.0.1:33418/oauth/callback',
         ]);
         $config = Config::fromEnvironment();
         self::assertSame(self::TUNNEL, $config->mcpResourceUri);
         self::assertSame(self::PUBLIC, $config->publicResourceUri);
-        self::assertSame([self::WEB => self::WEB_REDIRECT, self::CODE => self::CODE_REDIRECT], $config->publicClients);
+        self::assertSame([
+            self::WEB => self::WEB_REDIRECT,
+            self::CODE => self::CODE_REDIRECT,
+            'gemini-cli-synthetic' => 'http://127.0.0.1:33418/oauth/callback',
+        ], $config->publicClients);
     }
 
     /** @return array<string, array{string, string}> */
