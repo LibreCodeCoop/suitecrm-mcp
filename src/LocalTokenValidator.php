@@ -33,8 +33,10 @@ final class LocalTokenValidator implements AuthorizationTokenValidatorInterface
         if ($expected === $this->config->mcpResourceUri) {
             return true;
         }
+        $client = (string) ($claims['client_id'] ?? '');
         return $expected === $this->config->publicResourceUri
-            && array_key_exists((string) ($claims['client_id'] ?? ''), $this->config->publicClients);
+            && (array_key_exists($client, $this->config->publicClients)
+                || DynamicClients::redirect($this->config, $client) !== null);
     }
 
     public function validate(string $accessToken): AuthorizationResult

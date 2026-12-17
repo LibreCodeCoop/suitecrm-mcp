@@ -27,6 +27,8 @@ final readonly class Config
         public ?string $publicResourceUri = null,
         /** @var array<string,string> client ID => exact redirect URI, bound to $publicResourceUri. */
         public array $publicClients = [],
+        /** @var list<string> HTTPS prefixes a registered (RFC 7591) redirect URI must start with. */
+        public array $registrationPrefixes = [],
     ) {
     }
 
@@ -102,7 +104,37 @@ final readonly class Config
             (getenv('MCP_DELEGATED_ADMIN_APPROVAL') ?: 'false') === 'true',
             $publicResource,
             $publicClients,
+            self::registrationPrefixes($publicResource),
         );
+    }
+
+    /**
+     * Optional dynamic registration for clients whose redirect URI is per user,
+     * such as Gemini (https://oauth-redirect.googleusercontent.com/r/).
+     *
+     * @return list<string>
+     */
+    private static function registrationPrefixes(?string $publicResource): array
+    {
+        $value = trim((string) getenv('MCP_PUBLIC_OAUTH_REGISTRATION_PREFIXES'));
+        if ($value === '') {
+            return [];
+        }
+        if ($publicResource === null) {
+            throw new RuntimeException('Dynamic registration needs the public MCP resource');
+        }
+        $prefixes = array_map('trim', explode(',', $value));
+        foreach ($prefixes as $prefix) {
+            $parts = parse_url($prefix);
+            if (!is_array($parts) || ($parts['scheme'] ?? '') !== 'https'
+                || !preg_match('/^[a-z0-9.-]+$/D', (string) ($parts['host'] ?? ''))
+                || isset($parts['port']) || isset($parts['user']) || isset($parts['pass'])
+                || isset($parts['query']) || isset($parts['fragment'])
+                || !preg_match('~^/(?:[A-Za-z0-9._-]+/)+$~D', (string) ($parts['path'] ?? ''))) {
+                throw new RuntimeException('Registration prefixes must be https://host/path/');
+            }
+        }
+        return $prefixes;
     }
 
     /**
