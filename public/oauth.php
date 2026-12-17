@@ -9,6 +9,7 @@ use SuiteCrmMcp\BrowserApproval;
 use SuiteCrmMcp\BrowserApprovalForm;
 use SuiteCrmMcp\BrowserApprovalFormError;
 use SuiteCrmMcp\Config;
+use SuiteCrmMcp\DynamicClients;
 use SuiteCrmMcp\LocalAuthorizationServer;
 use SuiteCrmMcp\SuiteCrmHttp;
 use SuiteCrmMcp\SuiteCrmRepository;
@@ -151,6 +152,17 @@ try {
             exit;
         }
         $destination = $server->complete($state, $code);
+    } elseif ($path === $issuerPath.'/register' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+        && $config->registrationPrefixes !== []) {
+        $body = file_get_contents('php://input', false, null, 0, 8193);
+        if (!is_string($body) || strlen($body) > 8192) {
+            throw new RuntimeException('OAuth request too large');
+        }
+        $registered = DynamicClients::register($config, (array) json_decode($body, true, 8, JSON_THROW_ON_ERROR));
+        header('Content-Type: application/json');
+        http_response_code(201);
+        echo json_encode($registered, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        exit;
     } elseif (in_array($path, ['/oauth/token', $issuerPath.'/token'], true)
         && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 8192) {

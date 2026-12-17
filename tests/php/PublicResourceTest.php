@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use SuiteCrmMcp\ApiClient;
 use SuiteCrmMcp\Config;
+use SuiteCrmMcp\DynamicClients;
 use SuiteCrmMcp\LocalAuthorizationServer;
 use SuiteCrmMcp\LocalTokenValidator;
 use SuiteCrmMcp\TokenVault;
@@ -61,6 +62,8 @@ final class PublicResourceTest extends TestCase
     private const WEB_REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
     private const CODE = 'claude-code-synthetic';
     private const CODE_REDIRECT = 'http://localhost:33418/callback';
+    private const GEMINI_PREFIX = 'https://oauth-redirect.googleusercontent.com/r/';
+    private const GEMINI_REDIRECT = self::GEMINI_PREFIX.'user_bound_custom-mcp-0123456789abcdef';
 
     private string $dir;
     private string $key;
@@ -90,7 +93,7 @@ final class PublicResourceTest extends TestCase
     }
 
     /** @param array<string,string> $clients */
-    private function config(array $clients): Config
+    private function config(array $clients, array $prefixes = [self::GEMINI_PREFIX], ?string $key = null): Config
     {
         return new Config(
             'https://crm.example.com/legacy',
@@ -99,7 +102,7 @@ final class PublicResourceTest extends TestCase
             'https://crm.example.com/suitecrm-mcp-auth',
             self::TUNNEL,
             $this->dir,
-            $this->key,
+            $key ?? $this->key,
             null,
             false,
             false,
@@ -108,6 +111,7 @@ final class PublicResourceTest extends TestCase
             false,
             $clients === [] ? null : self::PUBLIC,
             $clients,
+            $clients === [] ? [] : $prefixes,
         );
     }
 
@@ -261,6 +265,7 @@ final class PublicResourceTest extends TestCase
             'OPENAI_TUNNEL_ID' => 'tunnel_0123456789abcdef0123456789abcdef',
             'MCP_DATA_DIR' => $this->dir,
             'MCP_TOKEN_ENCRYPTION_KEY_FILE' => $this->dir.'/encryption',
+            'MCP_PUBLIC_OAUTH_REGISTRATION_PREFIXES' => '',
             'MCP_APPROVER_PUBLIC_KEY_FILE' => '',
             'MCP_PUBLIC_RESOURCE_URI' => '',
             'MCP_PUBLIC_OAUTH_CLIENTS' => '',
@@ -320,5 +325,79 @@ final class PublicResourceTest extends TestCase
         $this->environment(['MCP_PUBLIC_RESOURCE_URI' => $resource, 'MCP_PUBLIC_OAUTH_CLIENTS' => $clients]);
         $this->expectException(RuntimeException::class);
         Config::fromEnvironment();
+    }
+
+    public function testRegisteredGeminiClientGetsPublicTokens(): void
+    {
+        self::assertSame('https://crm.example.com/suitecrm-mcp-auth/register', $this->server->metadata()['registration_endpoint']);
+        $client = DynamicClients::register($this->config, ['redirect_uris' => [
+            'https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-0123456789abcdef',
+            self::GEMINI_REDIRECT,
+        ]]);
+        self::assertSame([self::GEMINI_REDIRECT], $client['redirect_uris']);
+        $tokens = $this->issue($client['client_id'], self::GEMINI_REDIRECT, self::PUBLIC);
+        self::assertSame(self::PUBLIC, self::claims($tokens['access_token'])['aud']);
+        self::assertTrue((new LocalTokenValidator($this->config, self::PUBLIC))->validate($tokens['access_token'])->isAllowed());
+        self::assertFalse((new LocalTokenValidator($this->config))->validate($tokens['access_token'])->isAllowed());
+        // Turning registration off also stops the tokens already issued to it.
+        $off = $this->config([self::WEB => self::WEB_REDIRECT], []);
+        self::assertFalse((new LocalTokenValidator($off, self::PUBLIC))->validate($tokens['access_token'])->isAllowed());
+    }
+
+    /** @return array<string, array{array<string,mixed>}> */
+    public static function unsafeRegistrations(): array
+    {
+        return [
+            'foreign host' => [['redirect_uris' => ['https://attacker.example.invalid/r/x']]],
+            'prefix only' => [['redirect_uris' => [self::GEMINI_PREFIX]]],
+            'query' => [['redirect_uris' => [self::GEMINI_REDIRECT.'?next=https://attacker.example.invalid']]],
+            'dot segment' => [['redirect_uris' => [self::GEMINI_PREFIX.'../../attacker']]],
+            'no list' => [['redirect_uris' => self::GEMINI_REDIRECT]],
+        ];
+    }
+
+    /** @param array<string,mixed> $metadata */
+    #[DataProvider('unsafeRegistrations')]
+    public function testRegistrationRefusesRedirectsOutsideTheConfiguredPrefixes(array $metadata): void
+    {
+        $this->expectException(RuntimeException::class);
+        DynamicClients::register($this->config, $metadata);
+    }
+
+    public function testRegisteredClientIdCannotBeForgedOrReusedWhenDisabled(): void
+    {
+        $id = DynamicClients::register($this->config, ['redirect_uris' => [self::GEMINI_REDIRECT]])['client_id'];
+        $forged = explode('.', $id);
+        $forged[1] = rtrim(strtr(base64_encode(self::GEMINI_PREFIX.'other'), '+/', '-_'), '=');
+        self::assertNull(DynamicClients::redirect($this->config, implode('.', $forged)));
+        self::assertNull(DynamicClients::redirect($this->config([self::WEB => self::WEB_REDIRECT], []), $id));
+        self::assertNull(DynamicClients::redirect($this->config([self::WEB => self::WEB_REDIRECT], key: random_bytes(32)), $id));
+        self::assertSame(self::GEMINI_REDIRECT, DynamicClients::redirect($this->config, $id));
+        self::assertArrayNotHasKey('registration_endpoint', (new LocalAuthorizationServer(
+            $this->config([self::WEB => self::WEB_REDIRECT], []),
+            self::CHATGPT,
+            self::CHATGPT_REDIRECT
+        ))->metadata());
+    }
+
+    public function testRegistrationPrefixesNeedThePublicResourceAndAnHttpsPath(): void
+    {
+        $public = ['MCP_PUBLIC_RESOURCE_URI' => self::PUBLIC, 'MCP_PUBLIC_OAUTH_CLIENTS' => self::WEB.'='.self::WEB_REDIRECT];
+        $this->environment($public + ['MCP_PUBLIC_OAUTH_REGISTRATION_PREFIXES' => self::GEMINI_PREFIX]);
+        self::assertSame([self::GEMINI_PREFIX], Config::fromEnvironment()->registrationPrefixes);
+        foreach ([
+            ['MCP_PUBLIC_OAUTH_REGISTRATION_PREFIXES' => self::GEMINI_PREFIX],
+            $public + ['MCP_PUBLIC_OAUTH_REGISTRATION_PREFIXES' => 'http://oauth-redirect.googleusercontent.com/r/'],
+            $public + ['MCP_PUBLIC_OAUTH_REGISTRATION_PREFIXES' => 'https://googleusercontent.com'],
+            $public + ['MCP_PUBLIC_OAUTH_REGISTRATION_PREFIXES' => 'https://oauth-redirect.googleusercontent.com/r'],
+        ] as $environment) {
+            $this->environment($environment + ['MCP_PUBLIC_RESOURCE_URI' => '', 'MCP_PUBLIC_OAUTH_CLIENTS' => '']);
+            try {
+                Config::fromEnvironment();
+                self::fail('Unsafe registration prefix accepted');
+            } catch (RuntimeException $e) {
+                self::assertNotSame('Unsafe registration prefix accepted', $e->getMessage());
+            }
+        }
     }
 }

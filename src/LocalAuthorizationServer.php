@@ -65,7 +65,7 @@ final class LocalAuthorizationServer
             'code_challenge_methods_supported' => ['S256'],
             'token_endpoint_auth_methods_supported' => ['none'],
             'scopes_supported' => ['mcp:read'],
-        ];
+        ] + ($this->config->registrationPrefixes === [] ? [] : ['registration_endpoint' => $issuer.'/register']);
     }
     private static function digest(string $token): string
     {
@@ -94,6 +94,10 @@ final class LocalAuthorizationServer
                 if (hash_equals((string) $known, $client)) {
                     return ['redirect' => $redirect, 'resource' => $this->config->publicResourceUri, 'indicatorRequired' => false];
                 }
+            }
+            $redirect = DynamicClients::redirect($this->config, $client);
+            if ($redirect !== null) {
+                return ['redirect' => $redirect, 'resource' => $this->config->publicResourceUri, 'indicatorRequired' => false];
             }
         }
         throw new RuntimeException('Unregistered OAuth client or redirect URI');
