@@ -98,7 +98,7 @@ for name in ("token_encryption_key", "approver_public_key", "suitecrm_auth_clien
     secret = config["secrets"][name]
     assert secret.get("file") == root+"/secrets/"+name
 '
-compose up -d --build app nginx oauth-edge >/dev/null
+compose up -d --build --wait app nginx oauth-edge >/dev/null
 # Run a synthetic transport-only client; never start the real tunnel with CI credentials.
 nginx_id_before=$(compose ps -q nginx)
 nginx_image=$(docker inspect --format '{{.Config.Image}}' "$nginx_id_before")
@@ -112,7 +112,7 @@ if docker exec "$PROBE_CONTAINER" nslookup app >/dev/null 2>&1; then
   exit 1
 fi
 # Force an nginx replacement while the same synthetic client is running.
-compose up -d --no-deps --force-recreate nginx >/dev/null
+compose up -d --no-deps --force-recreate --wait nginx >/dev/null
 [[ "$nginx_id_before" != "$(compose ps -q nginx)" ]]
 [[ "$(docker inspect --format '{{.State.Running}}' "$PROBE_CONTAINER")" == true ]]
 probe_health=$(docker exec "$PROBE_CONTAINER" wget -T 10 -t 1 -q -O - http://nginx:8080/healthz)
