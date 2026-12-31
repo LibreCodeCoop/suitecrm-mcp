@@ -101,7 +101,7 @@ services:
     profiles: ["chatgpt"]
     # Run as the file owner of the 0600 runtime API key, never broaden secret permissions.
     user: "${APP_UID:-1000}:${APP_GID:-1000}"
-    image: ghcr.io/openai/tunnel-client:0.0.18@sha256:486321616c197fed2d3fbe7d44f22433ce9a1e6c1ee434c0d6652868a5fda5c1
+    image: ghcr.io/openai/tunnel-client:0.0.23@sha256:6142bf2ce43d806076f2feaeb1517c526117febd68a6b458b7b9dc9d3225a1b7
     restart: unless-stopped
     depends_on:
       nginx:
