@@ -5,7 +5,7 @@ WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-interaction --no-progress --prefer-dist --optimize-autoloader
 
-FROM php:8.5.12-fpm-alpine3.24@sha256:951fb5b1780219b81d5daffa4cebef8e0077c537f3893d9790a5dfcd66ca334d
+FROM php:8.5.14-fpm-alpine3.24@sha256:b572e5f3b5aed06301919cdff705f1ce8e26a2f80cba4ae2533b9a81829cfdd0
 RUN apk add --no-cache libstdc++ libsodium libcurl oniguruma \
   && apk add --no-cache --virtual .build-deps libsodium-dev curl-dev sqlite-dev oniguruma-dev \
   && docker-php-ext-install -j2 pdo_sqlite sodium curl mbstring \
