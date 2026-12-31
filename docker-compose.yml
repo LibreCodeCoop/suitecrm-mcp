@@ -44,7 +44,7 @@ services:
 
   # Never bind this internal MCP/nginx listener to a host port.
   nginx:
-    image: nginx:1.30.6-alpine3.24@sha256:47928bf67eb62a1863cb08d9ecb52d3e704304ba614eaee17884204677702951
+    image: nginx:1.30.6-alpine3.24@sha256:901e593c95dc85f5a729f5765516321366ef4ac401821431d408897e95287d0a
     user: "101:101"
     restart: unless-stopped
     depends_on: [app]
@@ -74,7 +74,7 @@ services:
   # alias inside the already-existing external Docker network reverse-proxy.
   oauth-edge:
     profiles: ["oauth-edge"]
-    image: nginx:1.30.6-alpine3.24@sha256:47928bf67eb62a1863cb08d9ecb52d3e704304ba614eaee17884204677702951
+    image: nginx:1.30.6-alpine3.24@sha256:901e593c95dc85f5a729f5765516321366ef4ac401821431d408897e95287d0a
     user: "101:101"
     restart: unless-stopped
     depends_on: [app]
